@@ -1,0 +1,21 @@
+---
+title: "Should we ship the email campaign?"
+author: "Jeffrey Yo"
+format:
+  html:
+    embed-resources: true
+---
+
+<!-- One page. Reads only from outputs/; never reruns the analysis. -->
+
+## Decision
+
+<!-- One of: ship to all, target segments, keep testing, stop. -->
+
+## What we tested
+
+## What we found
+
+## Expected gain from targeting
+
+## Caveats

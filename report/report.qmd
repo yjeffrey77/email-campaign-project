@@ -1,0 +1,28 @@
+---
+title: "Hillstrom email experiment: technical report"
+author: "Jeffrey Yo"
+format:
+  html:
+    toc: true
+    embed-resources: true
+---
+
+<!-- Technical appendix to memo.qmd. Reads only from outputs/. -->
+
+## Question
+
+## Data
+
+## Experiment checks
+
+<!-- Sample ratio, balance, power and minimum detectable effect (04). -->
+
+## Average lift
+
+<!-- Lift and confidence intervals, statistical vs practical significance (05). -->
+
+## Uplift models and targeting
+
+<!-- T-learner, X-learner, Qini curves, gain by targeting rule (06). -->
+
+## Caveats

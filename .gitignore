@@ -1,0 +1,20 @@
+# Data is re-created by scripts 01 and 02
+data/raw/*
+data/processed/*
+!data/**/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# Quarto
+report/*_files/
+report/*.html
+report/*.pdf
+.quarto/
+
+# OS
+.DS_Store
+Thumbs.db

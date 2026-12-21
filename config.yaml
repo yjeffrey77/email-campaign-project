@@ -1,0 +1,14 @@
+# Settings shared by every script. Change values here, not inside scripts.
+
+seed: 2026
+
+# Share of customers held out to score the uplift models (06)
+test_share: 0.3
+
+# Business assumptions behind "expected gain from targeting" (05, 06).
+# Placeholders: set and justify these before writing the memo.
+cost_per_email: null
+margin_per_dollar_spent: null
+
+# Significance level for confidence intervals and tests
+alpha: 0.05
