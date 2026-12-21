@@ -1,5 +1,5 @@
 [project]
-name = "hillstrom"
+name = "email-campaign-project"
 version = "0.1.0"
 description = "Hillstrom email experiment: lift, uplift targeting and a decision memo"
 requires-python = ">=3.11"
