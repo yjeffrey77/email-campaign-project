@@ -2,13 +2,34 @@
 
 seed: 2026
 
-# Share of customers held out to score the uplift models (06)
-test_share: 0.3
+# Cross-fitting folds for the uplift models (05): each customer's predicted
+# uplift comes from models trained on the other folds
+n_folds: 5
 
-# Business assumptions behind "expected gain from targeting" (05, 06).
-# Placeholders: set and justify these before writing the memo.
-cost_per_email: null
-margin_per_dollar_spent: null
+# Business assumptions behind "expected gain from targeting" (04, 05).
+# Set 2026-12-23, BEFORE estimating lift, so the bar was not chosen to fit results.
+#
+# cost_per_email: email service providers price per 1,000 sends (CPM), often
+#   tiered around $8-$20 per 1,000 at small volume, i.e. $0.008-$0.02 per email
+#   (emailvendorselection.com/cost-per-mille-cpm). Base case $0.01. Ignores
+#   fixed costs (design, copywriting), which don't change with who is targeted.
+#
+# margin_per_dollar_spent: gross margin for specialty retailers is 35.3%
+#   (Damodaran, NYU Stern, margins by sector, Jan 2026: "Retail (Special
+#   Lines)"; "Retail (General)" is 33.2%). Base case 0.35. Gross margin ignores
+#   shipping and fulfillment, so the true contribution margin is likely lower.
+#
+# break-even lift in spend per customer = cost_per_email / margin
+#   base case: 0.01 / 0.35 = $0.029
+cost_per_email: 0.01
+margin_per_dollar_spent: 0.35
+
+# Sensitivity range for the memo (low = cheap/high-margin, high = costly/low-margin)
+cost_per_email_range: [0.005, 0.02]
+margin_range: [0.30, 0.57]   # 0.57 = Damodaran "Apparel" (brands that make their own goods)
 
 # Significance level for confidence intervals and tests
 alpha: 0.05
+
+# Target power for minimum detectable effect calculations (03)
+power: 0.8

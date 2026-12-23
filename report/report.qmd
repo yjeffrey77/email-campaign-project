@@ -1,28 +1,201 @@
 ---
 title: "Hillstrom email experiment: technical report"
+subtitle: "Technical appendix to the decision memo"
 author: "Jeffrey Yo"
+date: today
 format:
   html:
     toc: true
     embed-resources: true
+    fig-align: center
+jupyter: python3
+execute:
+  echo: false
+  warning: false
 ---
 
-<!-- Technical appendix to memo.qmd. Reads only from outputs/. -->
+<!-- Technical appendix to memo.qmd. Reads only from outputs/; never reruns the analysis. -->
+<!-- Run scripts 01-06 before rendering: uv run quarto render report/report.qmd -->
+
+```{python}
+#| label: setup
+import pandas as pd
+from hillstrom.config import load_config
+from hillstrom.paths import TABLES_DIR
+
+cfg = load_config()
+clean = pd.read_excel(TABLES_DIR / "01-clean-data.xlsx", sheet_name=None)
+checks = pd.read_excel(TABLES_DIR / "03-check-experiment.xlsx", sheet_name=None)
+lift_tabs = pd.read_excel(TABLES_DIR / "04-estimate-lift.xlsx", sheet_name=None)
+uplift_tabs = pd.read_excel(TABLES_DIR / "05-fit-uplift-models.xlsx", sheet_name=None)
+
+lift = lift_tabs["lift"]
+rules = uplift_tabs["targeting_rules"]
+qini_summary = uplift_tabs["qini_summary"]
+deciles = uplift_tabs["uplift_by_decile"]
+
+
+def show(df, formats=None, rename=None):
+    """Print a workbook tab as a clean HTML table (no index, set number formats)."""
+    out = df.rename(columns=rename or {})
+    fmt = {(rename or {}).get(k, k): v for k, v in (formats or {}).items()}
+    return out.style.format(fmt, na_rep="").hide(axis="index")
+
+
+def dollars(digits=0):
+    """Formatter for a table column: -259 -> '-$259'."""
+    return lambda x: "" if pd.isna(x) else usd(x, digits)
+
+
+def pts(x):
+    """Proportion -> percentage points, e.g. 0.0766 -> '7.7'."""
+    return f"{100 * x:.1f}"
+
+
+def usd(x, digits=2):
+    sign = "-" if x < 0 else ""
+    return f"{sign}${abs(x):,.{digits}f}"
+
+
+n_total = int(checks["srm_counts"]["observed"].sum())
+srm_p = checks["srm_test"]["p_value"].iloc[0]
+max_smd = checks["balance_smd"]["max_abs_smd"].max()
+joint = checks["balance_joint_test"].set_index("comparison")["p_value"]
+mde = checks["power_mde"].query("alpha_rule == 'alpha' and comparison == 'mens vs control'"
+                                ).set_index("outcome")
+adj = lift_tabs["adjusted"]
+se_cut = adj["se_reduction"].max()
+boot = lift_tabs["spend_bootstrap"].set_index("comparison")
+```
 
 ## Question
 
+A retailer emailed customers at random: a men's merchandise email, a women's merchandise email, or no email. The business question has two parts. Does the campaign pay for itself on average? And if it does, should it go to everyone or only to the customers it actually moves? The decision options are ship to all, target segments, keep testing, or stop.
+
 ## Data
+
+The public Kevin Hillstrom MineThatData E-Mail Analytics challenge (2008). It has `{python} f"{n_total:,}"` customers, their pre-send traits (months since last purchase, past spend, men's and women's purchase history, new-customer flag, area, channel), and three outcomes measured over two weeks: visited the site, purchased, and dollars spent.
+
+Script 01 renames columns, fixes the "Surburban" typo, and builds the treatment arm. It also validates ranges and category levels. The table below is its check log.
+
+```{python}
+show(clean["cleaning_checks"])
+```
+
+Two quirks matter for the analysis. Spend is extremely skewed: fewer than 1% of customers bought anything, and spend appears capped at $499. Many customers also sit at exactly $29.99 of past spend. Both make spend much noisier than visits.
 
 ## Experiment checks
 
-<!-- Sample ratio, balance, power and minimum detectable effect (04). -->
+Script 03 checks that randomization worked before any effect is estimated.
+
+**Sample ratio.** The three arms match the planned equal split (chi-square p = `{python} f"{srm_p:.2f}"`).
+
+```{python}
+show(checks["srm_counts"], {"expected": "{:,.0f}", "observed": "{:,}", "observed_share": "{:.3f}"})
+```
+
+**Covariate balance.** The largest standardized mean difference across all pre-send traits is `{python} f"{max_smd:.3f}"`, far below the usual 0.1 threshold. A joint logistic regression of arm on all traits finds no imbalance (likelihood-ratio p = `{python} f"{joint['mens vs control']:.2f}"` for men's, `{python} f"{joint['womens vs control']:.2f}"` for women's).
+
+![](../outputs/figures/checks/03-balance-love-plot.png){width=80%}
+
+**Power and minimum detectable effect.** With about 21,300 customers per arm, the test can reliably detect (80% power, two-sided alpha = `{python} cfg["alpha"]`) a visit lift of `{python} pts(mde.loc["visit", "mde_absolute"])` points, a conversion lift of `{python} pts(mde.loc["conversion", "mde_absolute"])` points, and a spend lift of `{python} usd(mde.loc["spend", "mde_absolute"])`. The spend MDE is much larger than the `{python} usd(mde.loc["spend", "break_even_lift"])` break-even, so this test has only `{python} f"{mde.loc['spend', 'power_at_break_even']:.0%}"` power to detect an effect at break-even. It can confirm a large spend effect, but it cannot rule out a small one.
+
+```{python}
+show(checks["power_mde"].query("alpha_rule == 'alpha'")[
+        ["comparison", "outcome", "control_baseline", "se", "mde_absolute", "mde_relative"]],
+     {"control_baseline": "{:.4f}", "se": "{:.4f}", "mde_absolute": "{:.4f}", "mde_relative": "{:.1%}"},
+     {"control_baseline": "baseline", "mde_absolute": "MDE", "mde_relative": "MDE (relative)"})
+```
 
 ## Average lift
 
-<!-- Lift and confidence intervals, statistical vs practical significance (05). -->
+Script 04 compares each email with no email, using a difference in means with Welch standard errors and Holm-adjusted p-values across the primary comparisons.
+
+![](../outputs/figures/memo/fig1-lift-by-email.png){width=100%}
+
+```{python}
+show(lift[["comparison", "outcome", "mean_comparison", "mean_treat", "lift", "ci_low", "ci_high",
+           "relative_lift", "p_holm"]],
+     {"mean_comparison": "{:.4f}", "mean_treat": "{:.4f}", "lift": "{:.4f}", "ci_low": "{:.4f}",
+      "ci_high": "{:.4f}", "relative_lift": "{:.1%}", "p_holm": "{:.1e}"},
+     {"mean_comparison": "comparison mean", "mean_treat": "treated mean", "relative_lift": "relative lift",
+      "p_holm": "p (Holm)"})
+```
+
+**Robustness.** Adjusting for pre-send traits (regression with HC2 errors, similar to CUPED) moves the estimates very little and shrinks the standard errors by at most `{python} f"{se_cut:.1%}"`. That is expected when traits barely predict the outcome. A bootstrap with `{python} f"{int(boot['n_boot'].iloc[0]):,}"` resamples gives a spend CI for the men's email of `{python} usd(boot.loc["mens vs control", "boot_ci_low"])` to `{python} usd(boot.loc["mens vs control", "boot_ci_high"])`, matching the normal-theory interval despite the skew.
+
+**Practical significance.** Profit per customer is margin × spend lift − email cost. At the base assumptions (`{python} usd(cfg["cost_per_email"])` per email, `{python} f"{cfg['margin_per_dollar_spent']:.0%}"` margin), both emails are profitable. The sensitivity grid below crosses the low, base and high values of cost and margin.
+
+```{python}
+show(lift_tabs["practical"][["comparison", "spend_lift", "break_even_lift", "profit_per_1000",
+                             "profit_ci_low", "profit_ci_high", "call"]],
+     {"spend_lift": "${:.2f}", "break_even_lift": "${:.3f}", "profit_per_1000": "${:,.0f}",
+      "profit_ci_low": "${:,.0f}", "profit_ci_high": "${:,.0f}"},
+     {"profit_per_1000": "profit / 1,000", "profit_ci_low": "CI low", "profit_ci_high": "CI high"})
+```
+
+```{python}
+sens = lift_tabs["sensitivity"].pivot_table(index=["cost_per_email", "margin"], columns="comparison",
+                                            values="profit_per_1000").reset_index()
+show(sens, {c: "${:,.0f}" for c in sens.columns if "vs" in c} | {"cost_per_email": "${:.3f}",
+                                                                  "margin": "{:.0%}"})
+```
 
 ## Uplift models and targeting
 
-<!-- T-learner, X-learner, Qini curves, gain by targeting rule (06). -->
+The average lift says the campaign works. The next question is whether it works for some customers more than others, and whether targeting on that pays.
+
+**Models.** Script 05 fits two uplift learners with gradient-boosted trees as base models:
+
+- **T-learner**: one outcome model per arm; predicted uplift = treated prediction − control prediction.
+- **X-learner**: starts from the T-learner, imputes each customer's individual effect, models those effects directly, and blends the two sides with the treatment share.
+
+Every customer is scored out of fold, using `{python} cfg["n_folds"]`-fold cross-fitting stratified on arm and visit. No customer is scored by a model that saw them in training.
+
+**Does the ranking work?** A Qini curve ranks customers by predicted uplift and tracks the cumulative incremental outcome. A curve above the random line means the model finds the responsive customers first.
+
+![](../outputs/figures/memo/fig3-qini-visit.png){width=85%}
+
+```{python}
+show(qini_summary, {"qini_coefficient": "{:,.1f}", "sklift_qini_auc": "{:.4f}"},
+     {"n_customers": "n", "qini_coefficient": "Qini coefficient", "sklift_qini_auc": "sklift Qini AUC"})
+```
+
+For the women's email, the models rank visits well. For the men's email, the curve sits almost on the random line, so its effect is close to uniform. The spend Qini values are unstable and negative for the men's email, consistent with how noisy spend is.
+
+**Calibration by decile.** For visits under the X-learner, the observed lift by predicted-uplift decile shows where the women's email works:
+
+```{python}
+d = deciles.query("outcome == 'visit' and learner == 'X-learner'").pivot_table(
+    index="decile", columns="comparison", values="actual_uplift").reset_index()
+show(d, {c: "{:.3f}" for c in d.columns if "vs" in c})
+```
+
+**Who benefits.** Purchase history explains most of the women's email heterogeneity:
+
+![](../outputs/figures/memo/fig4-uplift-by-purchase-history.png){width=80%}
+
+**Targeting rules.** Each rule is scored on out-of-fold predictions with a stratified matched estimator, and paired bootstrap CIs are computed against "men's email to everyone":
+
+![](../outputs/figures/memo/fig2-profit-by-rule.png){width=85%}
+
+```{python}
+show(rules[["rule", "share_emailed", "share_mens", "share_womens", "profit_per_1000",
+            "vs_mens_to_all_per_1000", "vs_mens_ci_low_per_1000", "vs_mens_ci_high_per_1000"]],
+     {"share_emailed": "{:.0%}", "share_mens": "{:.0%}", "share_womens": "{:.0%}",
+      "profit_per_1000": dollars(), "vs_mens_to_all_per_1000": dollars(),
+      "vs_mens_ci_low_per_1000": dollars(), "vs_mens_ci_high_per_1000": dollars()},
+     {"share_emailed": "emailed", "share_mens": "men's", "share_womens": "women's",
+      "profit_per_1000": "profit / 1,000", "vs_mens_to_all_per_1000": "vs men's to all",
+      "vs_mens_ci_low_per_1000": "CI low", "vs_mens_ci_high_per_1000": "CI high"})
+```
+
+No targeted rule beats sending the men's email to everyone by a margin that clears its confidence interval. That is the basis for the memo's "ship to all" call.
 
 ## Caveats
+
+- **Spend is underpowered.** The spend MDE is about ten times the break-even lift, so all profit estimates have wide intervals. Visits are the reliable outcome.
+- **Assumed economics.** Cost per email and margin come from public benchmarks (see `config.yaml`), not the retailer's books. The call does not change across the tested range.
+- **One campaign, two weeks.** There is no measure of unsubscribes, longer-term value, or fatigue from repeat sends.
+- **The targeting findings are exploratory.** The women's-email segment was found in the same data used to evaluate it, even with cross-fitting. It needs a confirmatory test.
+- **Interference is assumed away.** Customers are assumed not to affect each other's response, and the 2008 email setting may not reflect today's inboxes.

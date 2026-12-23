@@ -1,4 +1,4 @@
-# Data is re-created by scripts 01 and 02
+# Raw data is downloaded by hand (see README); processed data is re-created by 01
 data/raw/*
 data/processed/*
 !data/**/.gitkeep
@@ -18,3 +18,6 @@ report/*.pdf
 # OS
 .DS_Store
 Thumbs.db
+
+/.quarto/
+**/*.quarto_ipynb

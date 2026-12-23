@@ -1,21 +1,124 @@
 ---
 title: "Should we ship the email campaign?"
+subtitle: "Decision memo: Hillstrom email experiment"
 author: "Jeffrey Yo"
+date: today
 format:
   html:
     embed-resources: true
+    fig-align: center
+jupyter: python3
+execute:
+  echo: false
+  warning: false
 ---
 
 <!-- One page. Reads only from outputs/; never reruns the analysis. -->
+<!-- Every number below is read from the 03, 04 and 05 workbooks in the setup cell. -->
+<!-- Figures come from scripts/06-make-figures.py. Run 01-06 before rendering. -->
+
+```{python}
+#| label: setup
+import pandas as pd
+from hillstrom.config import load_config
+from hillstrom.paths import TABLES_DIR
+
+cfg = load_config()
+checks = pd.read_excel(TABLES_DIR / "03-check-experiment.xlsx", sheet_name=None)
+lift_tabs = pd.read_excel(TABLES_DIR / "04-estimate-lift.xlsx", sheet_name=None)
+uplift_tabs = pd.read_excel(TABLES_DIR / "05-fit-uplift-models.xlsx", sheet_name=None)
+
+lift = lift_tabs["lift"]
+practical = lift_tabs["practical"].set_index("comparison")
+sensitivity = lift_tabs["sensitivity"]
+rules = uplift_tabs["targeting_rules"].set_index("rule")
+who = uplift_tabs["who_benefits"]
+
+
+def get_lift(arm, outcome):
+    """One row of the 04 lift tab: arm vs control on one outcome."""
+    return lift[(lift["comparison"] == f"{arm} vs control")
+                & (lift["outcome"] == outcome)].iloc[0]
+
+
+def pts(x):
+    """Proportion -> percentage points, e.g. 0.0766 -> '7.7'."""
+    return f"{100 * x:.1f}"
+
+
+def usd(x, digits=2, plus=False):
+    """Dollars with sign handled, e.g. -2 -> '-$2', usd(8, 0, plus=True) -> '+$8'."""
+    sign = "-" if x < 0 else ("+" if plus else "")
+    return f"{sign}${abs(x):,.{digits}f}"
+
+
+#sample and randomization checks (03)
+n_total = int(checks["srm_counts"]["observed"].sum())
+srm_p = checks["srm_test"]["p_value"].iloc[0]
+max_smd = checks["balance_smd"]["max_abs_smd"].max()
+spend_mde = checks["power_mde"].query(
+    "comparison == 'mens vs control' and outcome == 'spend' and alpha_rule == 'alpha'"
+)["mde_absolute"].iloc[0]
+
+#average lift (04)
+m_visit, m_conv, m_spend = (get_lift("mens", o) for o in ["visit", "conversion", "spend"])
+w_visit, w_spend = get_lift("womens", "visit"), get_lift("womens", "spend")
+baseline_visit = m_visit["mean_comparison"]
+conv_rows = lift[(lift["outcome"] == "conversion") & (lift["role"] == "primary")]
+overall_conv = ((conv_rows["mean_treat"] * conv_rows["n_treat"]).sum()
+                + conv_rows["mean_comparison"].iloc[0] * conv_rows["n_comparison"].iloc[0]
+                ) / n_total
+break_even = practical.loc["mens vs control", "break_even_lift"]
+m_profit = practical.loc["mens vs control"]
+n_scenarios = (sensitivity["comparison"] == "mens vs control").sum()
+n_profitable = ((sensitivity["comparison"] == "mens vs control")
+                & (sensitivity["call"] == "profitable")).sum()
+
+#targeting (05)
+mens_all = rules.loc["everyone: mens email"]
+womens_all = rules.loc["everyone: womens email"]
+targeted = rules[rules.index.str.contains("learner")]
+best_name = targeted["profit_per_1000"].idxmax()
+best = targeted.loc[best_name]
+targeting_pays = best["vs_mens_ci_low_per_1000"] > 0
+mens_beats_womens = (mens_all["profit_per_1000"] > womens_all["profit_per_1000"])
+
+w_by_type = who[who["variable"] == "purchase_type"].set_index("level")["womens_visit"]
+w_mens_only = w_by_type["mens only"]
+w_womens_buyers = w_by_type[["womens only", "both"]].mean()
+
+decision = ("Ship the men's email to all customers." if mens_beats_womens and not targeting_pays
+            else "Review the targeting results before shipping.")
+```
 
 ## Decision
 
-<!-- One of: ship to all, target segments, keep testing, stop. -->
+**`{python} decision`** It beat no email and the women's email on every outcome. Model-based targeting earned no reliable gain over sending it to everyone, so targeting is not worth the extra complexity. If the business also wants to send the women's email, it should go only to customers who have bought women's items, and that rule should be tested before it is rolled out.
 
 ## What we tested
 
+`{python} f"{n_total:,}"` customers were randomly split into three equal groups: a men's merchandise email, a women's merchandise email, and no email. We then tracked visits, purchases and spend for two weeks. The randomization checks out. Group sizes match the planned split (p = `{python} f"{srm_p:.2f}"`), and the groups look alike on every pre-send trait (largest standardized difference `{python} f"{max_smd:.2f}"`).
+
 ## What we found
+
+![](../outputs/figures/memo/fig1-lift-by-email.png){width=100%}
+
+- **The men's email raised visits by `{python} pts(m_visit["lift"])` points** (95% CI `{python} pts(m_visit["ci_low"])` to `{python} pts(m_visit["ci_high"])`), from a `{python} pts(baseline_visit)`% baseline. It raised conversion by `{python} pts(m_conv["lift"])` points and spend by **`{python} usd(m_spend["lift"])` per customer** (CI `{python} usd(m_spend["ci_low"])` to `{python} usd(m_spend["ci_high"])`).
+- **The women's email also worked, but less**: +`{python} pts(w_visit["lift"])` points on visits and +`{python} usd(w_spend["lift"])` on spend.
+- **Both emails clear break-even.** At `{python} usd(cfg["cost_per_email"])` per email and a `{python} f"{cfg['margin_per_dollar_spent']:.0%}"` margin, an email pays for itself if it adds `{python} usd(break_even)` in spend. The men's email adds **`{python} usd(m_profit["profit_per_1000"], 0)` in profit per 1,000 customers** emailed (CI `{python} usd(m_profit["profit_ci_low"], 0)` to `{python} usd(m_profit["profit_ci_high"], 0)`). It is profitable in `{python} f"{n_profitable} of {n_scenarios}"` cost and margin scenarios (`{python} usd(cfg["cost_per_email_range"][0], 3)` to `{python} usd(cfg["cost_per_email_range"][1], 2)` per email, `{python} f"{cfg['margin_range'][0]:.0%}"` to `{python} f"{cfg['margin_range'][1]:.0%}"` margin).
 
 ## Expected gain from targeting
 
+![](../outputs/figures/memo/fig2-profit-by-rule.png){width=85%}
+
+We trained uplift models (T- and X-learners) to predict which customers each email moves, and then scored several targeting rules on customers the models had not seen.
+
+- **Targeting adds little.** The best targeted rule earned **`{python} usd(best["vs_mens_to_all_per_1000"], 0, plus=True)` per 1,000** compared with sending the men's email to everyone (CI `{python} usd(best["vs_mens_ci_low_per_1000"], 0)` to `{python} usd(best["vs_mens_ci_high_per_1000"], 0, plus=True)`), and it still emailed `{python} f"{best['share_emailed']:.0%}"` of customers. The men's email works about equally well across customers.
+- **The women's email is where targeting matters.** It barely moves customers who have only bought men's items (+`{python} pts(w_mens_only)` points on visits). For customers who have bought women's items, the lift is about +`{python} pts(w_womens_buyers)` points.
+
 ## Caveats
+
+- **Spend is noisy.** Only `{python} f"{overall_conv:.1%}"` of customers bought anything. The smallest spend effect this test could reliably detect is `{python} usd(spend_mde)`, so smaller differences in spend would be missed. The visit results are much more precise.
+- **Cost and margin are assumptions** drawn from public benchmarks, not this retailer's books. The decision holds across the full range we tested.
+- **The data are from one campaign in 2008, over two weeks.** We did not measure unsubscribes, longer-term effects, or fatigue from repeated sends.
+- **The women's-email targeting rule came from the same data** we used to find it. It should be confirmed in a new test before rollout.
